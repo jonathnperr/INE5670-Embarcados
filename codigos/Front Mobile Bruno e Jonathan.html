@@ -1,0 +1,257 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Dashboard de Sensores IoT</title>
+    <!-- Incluimos o framework Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- Configuração do Tailwind para usar a fonte Inter e arredondar tudo -->
+    <script>
+        tailwind.config = {
+            theme: {
+                extend: {
+                    fontFamily: {
+                        sans: ['Inter', 'sans-serif'],
+                    },
+                    borderRadius: {
+                        'xl': '1rem', // Bordas arredondadas
+                    }
+                }
+            }
+        }
+    </script>
+    <!-- Incluimos Chart.js para o gráfico -->
+    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+    <style>
+        
+        body {
+            font-family: 'Inter', sans-serif;
+        }
+    </style>
+</head>
+<body class="bg-gray-100 dark:bg-gray-900 text-gray-900 dark:text-gray-100 flex flex-col items-center justify-center min-h-screen p-4">
+    <div class="container mx-auto p-6 bg-white dark:bg-gray-800 rounded-xl shadow-lg w-full max-w-4xl">
+        <h1 class="text-3xl font-bold text-center mb-8 text-blue-600 dark:text-blue-400">
+            Monitoramento de Sensores para Plantas
+        </h1>
+
+        <!-- Seção para exibir os dados mais recentes -->
+        <div class="grid grid-cols-1 md:grid-cols-3 gap-6 mb-8">
+            <div class="bg-blue-100 dark:bg-blue-700 p-6 rounded-xl shadow-md text-center">
+                <h2 class="text-lg font-semibold text-blue-800 dark:text-blue-200 mb-2">Temperatura</h2>
+                <p id="temperatura-valor" class="text-4xl font-bold text-blue-900 dark:text-blue-100">-- °C</p>
+            </div>
+            <div class="bg-green-100 dark:bg-green-700 p-6 rounded-xl shadow-md text-center">
+                <h2 class="text-lg font-semibold text-green-800 dark:text-green-200 mb-2">Umidade do Ar</h2>
+                <p id="umidade-ar-valor" class="text-4xl font-bold text-green-900 dark:text-green-100">-- %</p>
+            </div>
+            <div class="bg-yellow-100 dark:bg-yellow-700 p-6 rounded-xl shadow-md text-center">
+                <h2 class="text-lg font-semibold text-yellow-800 dark:text-yellow-200 mb-2">Umidade do Solo</h2>
+                <p id="umidade-solo-valor" class="text-4xl font-bold text-yellow-900 dark:text-yellow-100">-- %</p>
+            </div>
+        </div>
+
+        <!-- Mensagem de recomendação de rega -->
+        <div id="watering-message" class="mt-4 p-4 rounded-xl text-center font-semibold hidden transition-all duration-300 ease-in-out">
+            
+        </div>
+
+        <!-- Seção para o gráfico -->
+        <div class="bg-gray-50 dark:bg-gray-700 p-6 rounded-xl shadow-md">
+            <h2 class="text-xl font-semibold text-gray-800 dark:text-gray-200 mb-4 text-center">Histórico de Temperatura</h2>
+            <div class="relative h-64 md:h-80">
+                <canvas id="temperaturaChart"></canvas>
+            </div>
+            <p class="text-sm text-gray-600 dark:text-gray-400 mt-4 text-center">
+                Os dados são atualizados a cada 15 segundos.
+            </p>
+        </div>
+
+        <!-- Mensagem de erro/status -->
+        <div id="status-message" class="mt-6 p-4 rounded-xl text-center hidden"></div>
+    </div>
+
+    <script>
+        // Referências aos elementos HTML
+        const temperaturaValor = document.getElementById('temperatura-valor');
+        const umidadeArValor = document.getElementById('umidade-ar-valor');
+        const umidadeSoloValor = document.getElementById('umidade-solo-valor');
+        const statusMessage = document.getElementById('status-message');
+        const wateringMessage = document.getElementById('watering-message'); 
+        const chartCanvas = document.getElementById('temperaturaChart').getContext('2d');
+
+        // URL do backend. 
+        const BACKEND_URL = 'http://172.20.10.2:3000/api/sensores';
+
+        // Variável para o gráfico
+        let temperaturaChart;
+
+        // Limiar de umidade do solo para recomendar rega
+        const UMIDADE_MINIMA_PARA_REGA = 20;
+
+        // Função para exibir mensagens de status ou erro
+        function showStatus(message, type = 'info') {
+            statusMessage.textContent = message;
+            statusMessage.classList.remove('hidden', 'bg-red-100', 'text-red-700', 'bg-green-100', 'text-green-700', 'bg-blue-100', 'text-blue-700', 'dark:bg-red-800', 'dark:text-red-200', 'dark:bg-green-800', 'dark:text-green-200', 'dark:bg-blue-800', 'dark:text-blue-200');
+            if (type === 'error') {
+                statusMessage.classList.add('bg-red-100', 'text-red-700', 'dark:bg-red-800', 'dark:text-red-200');
+            } else if (type === 'success') {
+                statusMessage.classList.add('bg-green-100', 'text-green-700', 'dark:bg-green-800', 'dark:text-green-200');
+            } else {
+                statusMessage.classList.add('bg-blue-100', 'text-blue-700', 'dark:bg-blue-800', 'dark:text-blue-200');
+            }
+        }
+
+        // Função para exibir a mensagem de rega
+        function showWateringMessage(needsWater) {
+            wateringMessage.classList.remove('bg-red-200', 'text-red-800', 'bg-green-200', 'text-green-800', 'dark:bg-red-900', 'dark:text-red-100', 'dark:bg-green-900', 'dark:text-green-100');
+            if (needsWater) {
+                wateringMessage.textContent = 'Atenção: A umidade do solo está baixa! É hora de regar a planta. 💧';
+                wateringMessage.classList.add('bg-red-200', 'text-red-800', 'dark:bg-red-900', 'dark:text-red-100');
+                wateringMessage.classList.remove('hidden');
+            } else {
+                wateringMessage.textContent = 'Umidade do solo ideal. Não é necessário regar. ✅';
+                wateringMessage.classList.add('bg-green-200', 'text-green-800', 'dark:bg-green-900', 'dark:text-green-100');
+                wateringMessage.classList.remove('hidden');
+            }
+        }
+
+        // Função para buscar os dados do backend
+        async function fetchData() {
+            try {
+                showStatus('Buscando dados...', 'info');
+                const response = await fetch(BACKEND_URL);
+
+                if (!response.ok) {
+                    throw new Error(`Erro HTTP! Status: ${response.status}`);
+                }
+
+                const data = await response.json();
+
+                let latestData = data;
+                if (Array.isArray(data) && data.length > 0) {
+                    latestData = data[data.length - 1];
+                } else if (!Array.isArray(data)) {
+                    latestData = data;
+                } else {
+                    showStatus('Nenhum dado encontrado no backend.', 'info');
+                    // Esconde a mensagem de rega se não houver dados
+                    wateringMessage.classList.add('hidden');
+                    return;
+                }
+
+                // Atualiza os valores na interface
+                temperaturaValor.textContent = `${latestData.temperatura ? latestData.temperatura.toFixed(2) : '--'} °C`;
+                umidadeArValor.textContent = `${latestData.umidade ? latestData.umidade.toFixed(2) : '--'} %`;
+                umidadeSoloValor.textContent = `${latestData.umidadeSolo ? latestData.umidadeSolo.toFixed(2) : '--'} %`;
+
+                showStatus('Dados atualizados com sucesso!', 'success');
+
+                // Verifica a umidade do solo e exibe a mensagem de rega
+                if (latestData.umidadeSolo !== undefined) {
+                    showWateringMessage(latestData.umidadeSolo < UMIDADE_MINIMA_PARA_REGA);
+                } else {
+                    // Esconde a mensagem se a umidade do solo não estiver disponível
+                    wateringMessage.classList.add('hidden');
+                }
+
+
+                // dados para o gráfico
+                const labels = [];
+                const temperaturas = [];
+
+                if (Array.isArray(data)) {
+                    data.forEach(item => {
+                        const date = item.createdAt ? new Date(item.createdAt) : new Date();
+                        labels.push(date.toLocaleTimeString());
+                        temperaturas.push(item.temperatura);
+                    });
+                } else {
+                    const date = latestData.createdAt ? new Date(latestData.createdAt) : new Date();
+                    labels.push(date.toLocaleTimeString());
+                    temperaturas.push(latestData.temperatura);
+                }
+
+                // Atualiza ou cria o gráfico
+                if (temperaturaChart) {
+                    temperaturaChart.data.labels = labels;
+                    temperaturaChart.data.datasets[0].data = temperaturas;
+                    temperaturaChart.update();
+                } else {
+                    temperaturaChart = new Chart(chartCanvas, {
+                        type: 'line',
+                        data: {
+                            labels: labels,
+                            datasets: [{
+                                label: 'Temperatura (°C)',
+                                data: temperaturas,
+                                borderColor: 'rgb(75, 192, 192)',
+                                tension: 0.1,
+                                fill: false
+                            }]
+                        },
+                        options: {
+                            responsive: true,
+                            maintainAspectRatio: false,
+                            scales: {
+                                x: {
+                                    title: {
+                                        display: true,
+                                        text: 'Hora',
+                                        color: 'rgb(107, 114, 128)'
+                                    },
+                                    grid: {
+                                        color: 'rgba(209, 213, 219, 0.2)'
+                                    },
+                                    ticks: {
+                                        color: 'rgb(107, 114, 128)'
+                                    }
+                                },
+                                y: {
+                                    title: {
+                                        display: true,
+                                        text: 'Temperatura (°C)',
+                                        color: 'rgb(107, 114, 128)'
+                                    },
+                                    beginAtZero: true,
+                                    grid: {
+                                        color: 'rgba(209, 213, 219, 0.2)'
+                                    },
+                                    ticks: {
+                                        color: 'rgb(107, 114, 128)'
+                                    }
+                                }
+                            },
+                            plugins: {
+                                legend: {
+                                    labels: {
+                                        color: 'rgb(107, 114, 128)'
+                                    }
+                                }
+                            }
+                        }
+                    });
+                }
+
+            } catch (error) {
+                console.error('Erro ao buscar dados:', error);
+                showStatus(`Erro ao carregar dados: ${error.message}. Verifique se o backend está rodando e acessível.`, 'error');
+                // Limpa os valores na interface em caso de erro
+                temperaturaValor.textContent = '-- °C';
+                umidadeArValor.textContent = '-- %';
+                umidadeSoloValor.textContent = '-- %';
+                // Esconde a mensagem de rega em caso de erro
+                wateringMessage.classList.add('hidden');
+            }
+        }
+
+        // Busca os dados assim que a página carrega
+        window.onload = () => {
+            fetchData();
+            // Configura a busca de dados a cada 15 segundos (15000 milissegundos)
+            setInterval(fetchData, 15000);
+        };
+    </script>
+</body>
+</html>
